@@ -38,7 +38,7 @@ bash install.sh
 **Desktop app** — a window with a link box and a file picker:
 
 ```bash
-python app.py
+./.venv/bin/python app.py
 ```
 
 Results are saved to `~/Separated`, and the *Open output folder* button takes you there.
@@ -46,9 +46,9 @@ Results are saved to `~/Separated`, and the *Open output folder* button takes yo
 **Command line** — same thing, one item at a time:
 
 ```bash
-python cli.py "https://www.youtube.com/watch?v=XXXXXXXX"
-python cli.py myclip.mp4
-python cli.py song.mp3
+./.venv/bin/python cli.py "https://www.youtube.com/watch?v=XXXXXXXX"
+./.venv/bin/python cli.py myclip.mp4
+./.venv/bin/python cli.py song.mp3
 ```
 
 Results land in `./separated`.

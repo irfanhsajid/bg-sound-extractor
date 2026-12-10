@@ -34,7 +34,7 @@ def get_source(arg: str) -> Path:
     wav = WORK / "source.wav"
     if arg.startswith(("http://", "https://")):
         # Download the audio track of the link and convert it to WAV.
-        run(["yt-dlp", "-x", "--audio-format", "wav",
+        run([sys.executable, "-m", "yt_dlp", "-x", "--audio-format", "wav",
              "-o", str(WORK / "source.%(ext)s"), arg])
     else:
         src = Path(arg)

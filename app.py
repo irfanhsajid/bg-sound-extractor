@@ -6,10 +6,10 @@ Saves two MP3 files per item into ~/Separated:
   <name>_vocals.mp3      the voice only
   <name>_no_vocals.mp3   the background sound / music
 
-Needs on the computer (installed separately):
-  pip install yt-dlp demucs
-  ffmpeg installed and on PATH
+Run with the project's virtual environment:
+    ./.venv/bin/python app.py
 """
+import importlib.util
 import os
 import queue
 import shutil
@@ -24,7 +24,10 @@ from tkinter import filedialog, messagebox, ttk
 OUT = Path.home() / "Separated"
 MEDIA_TYPES = [("Audio/Video", "*.mp3 *.wav *.m4a *.flac *.mp4 *.mkv *.mov *.webm"),
                ("All files", "*.*")]
-PYTHON = shutil.which("python") or shutil.which("python3") or sys.executable
+# The interpreter running this script - i.e. the one inside .venv, which is
+# where yt-dlp and demucs actually live. Calling them as bare commands would
+# look on the system PATH instead and fail.
+PYTHON = sys.executable
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 
@@ -35,7 +38,7 @@ def run(cmd):
         raise RuntimeError((res.stderr or res.stdout)[-800:])
 
 
-def pipeline(arg, is_url, log):
+def pipeline(arg, is_url, log, segment=None):
     work = OUT / "_work"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
@@ -43,15 +46,20 @@ def pipeline(arg, is_url, log):
 
     if is_url:
         log("Downloading audio from the link...")
-        run(["yt-dlp", "-x", "--audio-format", "wav", "-o", str(work / "source.%(ext)s"), arg])
+        run([PYTHON, "-m", "yt_dlp", "-x", "--audio-format", "wav",
+             "-o", str(work / "source.%(ext)s"), arg])
         name = "link_track"
     else:
         log("Reading the file...")
         run(["ffmpeg", "-y", "-i", arg, "-vn", "-ac", "2", "-ar", "44100", str(wav)])
         name = Path(arg).stem
 
-    log("Separating vocals (this can take a few minutes)...")
-    run([PYTHON, "-m", "demucs", "--two-stems", "vocals", "-n", "htdemucs", "-o", str(work), str(wav)])
+    log("Separating vocals (first run downloads the model, ~300 MB)...")
+    cmd = [PYTHON, "-m", "demucs", "--two-stems", "vocals", "-n", "htdemucs"]
+    if segment:
+        cmd += ["--segment", str(segment)]
+    cmd += ["-o", str(work), str(wav)]
+    run(cmd)
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     stem_dir = work / "htdemucs" / "source"
@@ -68,7 +76,7 @@ class App:
     def __init__(self, root):
         self.root = root
         self.root.title("Vocal & Background Splitter")
-        self.root.geometry("640x380")
+        self.root.geometry("660x420")
         self.q = queue.Queue()
         self.busy = False
 
@@ -87,16 +95,30 @@ class App:
         self.file_btn.pack(side="left", padx=8)
         ttk.Button(row, text="Open output folder", command=self.open_out).pack(side="right")
 
+        # Low-memory mode: smaller chunks use less RAM on long files.
+        opt = ttk.Frame(frm)
+        opt.pack(fill="x", pady=(8, 0))
+        self.low_mem = tk.BooleanVar(value=False)
+        ttk.Checkbutton(opt, text="Low memory mode (slower, for long videos)",
+                        variable=self.low_mem).pack(side="left")
+
         self.text = tk.Text(frm, height=12, state="disabled", wrap="word")
-        self.text.pack(fill="both", expand=True, pady=(12, 0))
+        self.text.pack(fill="both", expand=True, pady=(10, 0))
         self.bar = ttk.Progressbar(frm, mode="indeterminate")
         self.bar.pack(fill="x", pady=(8, 0))
 
         self.write(f"Ready. Files will be saved to: {OUT}")
-        for tool in ("yt-dlp", "ffmpeg"):
-            if shutil.which(tool) is None:
-                self.write(f"WARNING: '{tool}' was not found. Install it before splitting.")
+        self.check_deps()
         self.root.after(100, self.drain)
+
+    def check_deps(self):
+        """Warn up front about anything missing, rather than mid-job."""
+        if shutil.which("ffmpeg") is None:
+            self.write("WARNING: 'ffmpeg' not found. Install it: sudo apt install ffmpeg")
+        for mod, name in (("yt_dlp", "yt-dlp"), ("demucs", "demucs")):
+            if importlib.util.find_spec(mod) is None:
+                self.write(f"WARNING: '{name}' is not installed in this environment.")
+                self.write("         Run: bash install.sh   then start with ./.venv/bin/python app.py")
 
     def write(self, msg):
         self.text.configure(state="normal")
@@ -126,11 +148,12 @@ class App:
         self.bar.start(12)
         OUT.mkdir(parents=True, exist_ok=True)
         self.write(f"--- Starting: {arg}")
-        threading.Thread(target=self.worker, args=(arg, is_url), daemon=True).start()
+        seg = 7 if self.low_mem.get() else None
+        threading.Thread(target=self.worker, args=(arg, is_url, seg), daemon=True).start()
 
-    def worker(self, arg, is_url):
+    def worker(self, arg, is_url, seg):
         try:
-            pipeline(arg, is_url, lambda m: self.q.put(("log", m)))
+            pipeline(arg, is_url, lambda m: self.q.put(("log", m)), segment=seg)
             self.q.put(("log", "Done."))
         except Exception as e:  # show any failure in the window
             self.q.put(("log", f"ERROR: {e}"))
